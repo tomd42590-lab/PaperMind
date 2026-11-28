@@ -117,6 +117,13 @@
     askSend: byId('btn-ask-send'),
     askHint: byId('ask-hint'),
     askClear: byId('btn-ask-clear'),
+    // AI 设置（自备 DeepSeek Key）
+    btnLlmSettings: byId('btn-llm-settings'),
+    llmSettings: byId('llm-settings'),
+    llmKeyInput: byId('llm-key-input'),
+    btnLlmSave: byId('btn-llm-save'),
+    btnLlmClear: byId('btn-llm-clear'),
+    llmKeyStatus: byId('llm-key-status'),
     // 提示条
     toast: byId('toast')
   };
@@ -346,19 +353,45 @@
       }
 
       if (route === '/api/term') {
-        var termsExplainApi = requireMethod('PMTerms', 'explain');
-        return await termsExplainApi.explain(String(body.term || ''), String(body.context || ''));
+        var termText = String(body.term || '');
+        var termContext = String(body.context || '');
+        var llmForTerm = getLlm();
+        if (llmForTerm && typeof llmForTerm.explainTerm === 'function' && llmHasKey()) {
+          try {
+            return await llmForTerm.explainTerm(termText, termContext);
+          } catch (termLlmError) {
+            // AI 失败自动回退维基百科，并在文案里说明原因
+            var fallbackTermData = await requireMethod('PMTerms', 'explain')
+              .explain(termText, termContext);
+            return prefixExplain(fallbackTermData,
+              '（AI 解释失败：' + errMessage(termLlmError) + '，以下来自维基百科）\n\n');
+          }
+        }
+        return await requireMethod('PMTerms', 'explain').explain(termText, termContext);
       }
 
       if (route === '/api/ask') {
-        var termsSearchApi = requireMethod('PMTerms', 'findRelevant');
+        var questionText = String(body.question || '');
+        var paperText = String(body.paperText || '');
         var askLimit = parseInt(params.limit, 10);
         var askOptions = Number.isFinite(askLimit) && askLimit > 0 ? { limit: askLimit } : {};
-        return await termsSearchApi.findRelevant(
-          String(body.question || ''),
-          String(body.paperText || ''),
-          askOptions
-        );
+        var llmForAsk = getLlm();
+        if (llmForAsk && typeof llmForAsk.ask === 'function' && llmHasKey()) {
+          try {
+            return await llmForAsk.ask(questionText, paperText);
+          } catch (askLlmError) {
+            var fallbackAskData = await requireMethod('PMTerms', 'findRelevant')
+              .findRelevant(questionText, paperText, askOptions);
+            return {
+              answer: '（AI 回答失败：' + errMessage(askLlmError) +
+                '，以下是原文检索结果）\n\n' +
+                String(fallbackAskData && fallbackAskData.answer ? fallbackAskData.answer : ''),
+              hits: fallbackAskData && fallbackAskData.hits ? fallbackAskData.hits : []
+            };
+          }
+        }
+        return await requireMethod('PMTerms', 'findRelevant')
+          .findRelevant(questionText, paperText, askOptions);
       }
 
       if (route === '/api/pdf') {
@@ -1577,7 +1610,9 @@
     ui.drawerTitle.textContent = cleanTerm;
     ui.drawerTitle.title = cleanTerm;
     ui.drawerSearchWrap.hidden = true;
+    setDrawerBodyVisible(true);
     setAskComposerVisible(false);
+    setLlmSettingsVisible(false);
     renderTermLoading(cleanTerm);
     openDrawer();
 
@@ -1701,7 +1736,9 @@
     ui.drawerTitle.textContent = '术语库';
     ui.drawerTitle.title = '术语库';
     ui.drawerSearchWrap.hidden = false;
+    setDrawerBodyVisible(true);
     setAskComposerVisible(false);
+    setLlmSettingsVisible(false);
     ui.drawerSearch.value = '';
     renderLibrary('');
     openDrawer();
@@ -1737,11 +1774,13 @@
     }
     if (ui.askHint) {
       if (state.ask.sending) {
-        ui.askHint.textContent = '检索原文中…';
+        ui.askHint.textContent = llmHasKey() ? 'AI 回答中…' : '检索原文中…';
       } else if (!state.paperText) {
         ui.askHint.textContent = '先翻译一段论文再提问';
       } else {
-        ui.askHint.textContent = '从原文检索相关段落 · 英文关键词更准';
+        ui.askHint.textContent = llmHasKey()
+          ? '用你自己的 DeepSeek Key 回答'
+          : '从原文检索相关段落 · 英文关键词更准';
       }
     }
   }
@@ -1782,13 +1821,14 @@
     clear(ui.drawerBody);
 
     if (!state.ask.messages.length) {
+      var hasAi = llmHasKey();
       var empty = el('div', 'ask-empty');
-      empty.appendChild(el('p', 'drawer-hint', '输入英文关键词，会从原文里检索最相关的段落（不调用模型）。'));
-      var samples = [
-        'attention mechanism',
-        'training data',
-        'experiment results'
-      ];
+      empty.appendChild(el('p', 'drawer-hint', hasAi
+        ? '用 DeepSeek 回答（用自己的 API 额度）：只依据这篇论文的原文。'
+        : '未设置 API Key：现在只能检索原文，点「AI 设置」后可用 AI 回答。'));
+      var samples = hasAi
+        ? ['这篇论文的主要贡献是什么？', '论文的核心方法是什么？', '实验用了哪些数据集？']
+        : ['attention mechanism', 'training data', 'experiment results'];
       var chips = el('div', 'ask-samples');
       samples.forEach(function (question) {
         var chip = el('button', 'chip ask-sample', question);
@@ -1797,6 +1837,11 @@
         chip.dataset.question = question;
         chips.appendChild(chip);
       });
+      // 「AI 设置」入口（第一次来的人能直接找到填 Key 的地方）
+      var settingsChip = el('button', 'chip ask-sample', 'AI 设置');
+      settingsChip.type = 'button';
+      settingsChip.dataset.act = 'open-llm-settings';
+      chips.appendChild(settingsChip);
       empty.appendChild(chips);
       ui.drawerBody.appendChild(empty);
       return;
@@ -1898,6 +1943,8 @@
     ui.drawerTitle.textContent = '问论文';
     ui.drawerTitle.title = '问论文';
     ui.drawerSearchWrap.hidden = true;
+    setDrawerBodyVisible(true);
+    setLlmSettingsVisible(false);
     setAskComposerVisible(true);
     updateAskComposer();
     renderAskMessages();
@@ -1928,6 +1975,183 @@
     }
     if (ui.askClear) {
       ui.askClear.addEventListener('click', clearAsk);
+    }
+  }
+
+  /* ------------------------------------------------------------ AI 设置（自备 DeepSeek Key） */
+  // Key 由 lib/llm.js 存进本机 localStorage，app.js 只负责界面和状态刷新。
+
+  function getLlm() {
+    var mod = window.PMLLM;
+    return mod && typeof mod === 'object' ? mod : null;
+  }
+
+  function llmHasKey() {
+    var llm = getLlm();
+    if (!llm || typeof llm.hasKey !== 'function') {
+      return false;
+    }
+    try {
+      return !!llm.hasKey();
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function llmMaskedKey() {
+    var llm = getLlm();
+    if (!llm || typeof llm.maskKey !== 'function') {
+      return '';
+    }
+    try {
+      return String(llm.maskKey() || '');
+    } catch (err) {
+      return '';
+    }
+  }
+
+  // AI 回退时把原因写进 explain 开头（维基/原文检索的结果照常显示）
+  function prefixExplain(data, prefix) {
+    var source = data && typeof data === 'object' ? data : {};
+    var out = {};
+    for (var key in source) {
+      if (Object.prototype.hasOwnProperty.call(source, key)) {
+        out[key] = source[key];
+      }
+    }
+    out.explain = prefix + String(out.explain || '');
+    return out;
+  }
+
+  // 首页那行小字：同时是「AI 设置」入口
+  function updateHeroNote() {
+    if (!ui.btnLlmSettings) {
+      return;
+    }
+    var enabled = llmHasKey();
+    if (enabled) {
+      ui.btnLlmSettings.textContent = '免费翻译由 MyMemory 提供 · AI 术语/问答已启用（' +
+        (llmMaskedKey() || 'sk-…') + '）· 点此修改';
+      ui.btnLlmSettings.classList.add('is-enabled');
+    } else {
+      ui.btnLlmSettings.textContent =
+        '免费翻译由 MyMemory 提供 · AI 术语/问答未启用（点此设置 DeepSeek Key）';
+      ui.btnLlmSettings.classList.remove('is-enabled');
+    }
+  }
+
+  function renderLlmKeyStatus() {
+    if (!ui.llmKeyStatus) {
+      return;
+    }
+    if (llmHasKey()) {
+      ui.llmKeyStatus.textContent = '已设置 ' + (llmMaskedKey() || 'sk-…') +
+        ' · 术语解释和论文问答会走 DeepSeek';
+      ui.llmKeyStatus.className = 'status status-ok';
+    } else {
+      ui.llmKeyStatus.textContent = '未设置 · 术语解释走维基百科，问论文只做原文检索';
+      ui.llmKeyStatus.className = 'status';
+    }
+    ui.llmKeyStatus.hidden = false;
+  }
+
+  function setLlmSettingsVisible(visible) {
+    if (ui.llmSettings) {
+      ui.llmSettings.hidden = !visible;
+    }
+  }
+
+  function setDrawerBodyVisible(visible) {
+    if (ui.drawerBody) {
+      ui.drawerBody.hidden = !visible;
+    }
+  }
+
+  function openLlmSettings() {
+    if (!ui.drawer) {
+      return;
+    }
+    drawerReqId += 1;
+    state.drawerMode = 'settings';
+    state.currentTerm = null;
+    ui.drawerTitle.textContent = 'AI 设置';
+    ui.drawerTitle.title = 'AI 设置';
+    ui.drawerSearchWrap.hidden = true;
+    setDrawerBodyVisible(false);
+    setAskComposerVisible(false);
+    setLlmSettingsVisible(true);
+    if (ui.llmKeyInput) {
+      ui.llmKeyInput.value = '';
+      ui.llmKeyInput.placeholder = llmHasKey()
+        ? '已保存一个 Key；填入新 Key 可替换'
+        : 'sk-…（DeepSeek API Key）';
+    }
+    renderLlmKeyStatus();
+    openDrawer();
+  }
+
+  function saveLlmKey() {
+    var llm = getLlm();
+    if (!llm || typeof llm.setKey !== 'function') {
+      showToast('AI 模块没有加载（lib/llm.js），请刷新重试', 'err');
+      return;
+    }
+    var value = ui.llmKeyInput ? ui.llmKeyInput.value : '';
+    try {
+      llm.setKey(value);
+    } catch (err) {
+      showToast(errMessage(err), 'err');
+      return;
+    }
+    termCache.clear(); // 换了 AI 状态，之前的术语解释缓存作废
+    if (ui.llmKeyInput) {
+      ui.llmKeyInput.value = '';
+      ui.llmKeyInput.placeholder = '已保存一个 Key；填入新 Key 可替换';
+    }
+    renderLlmKeyStatus();
+    updateHeroNote();
+    showToast('已保存，AI 术语和问答已启用', 'ok');
+  }
+
+  function clearLlmKey() {
+    var llm = getLlm();
+    if (!llm || typeof llm.clearKey !== 'function') {
+      showToast('AI 模块没有加载（lib/llm.js），请刷新重试', 'err');
+      return;
+    }
+    try {
+      llm.clearKey();
+    } catch (err) {
+      showToast(errMessage(err), 'err');
+      return;
+    }
+    termCache.clear(); // 回到免费方案，之前的 AI 术语缓存作废
+    if (ui.llmKeyInput) {
+      ui.llmKeyInput.value = '';
+      ui.llmKeyInput.placeholder = 'sk-…（DeepSeek API Key）';
+    }
+    renderLlmKeyStatus();
+    updateHeroNote();
+    showToast('已清除 API Key，术语和问答回到免费方案', 'ok');
+  }
+
+  function bindLlmEvents() {
+    if (ui.btnLlmSettings) {
+      ui.btnLlmSettings.addEventListener('click', openLlmSettings);
+    }
+    if (ui.btnLlmSave) {
+      ui.btnLlmSave.addEventListener('click', saveLlmKey);
+    }
+    if (ui.btnLlmClear) {
+      ui.btnLlmClear.addEventListener('click', clearLlmKey);
+    }
+    if (ui.llmKeyInput) {
+      ui.llmKeyInput.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          saveLlmKey();
+        }
+      });
     }
   }
 
@@ -1982,6 +2206,7 @@
       ui.drawer.hidden = true;
       drawerCloseTimer = null;
       setAskComposerVisible(false);
+      setLlmSettingsVisible(false);
       clear(ui.drawerBody);
     }, 240);
 
@@ -1998,6 +2223,13 @@
   function onDrawerBodyClick(event) {
     var target = event.target;
     if (!(target instanceof Element)) {
+      return;
+    }
+
+    // 「AI 设置」chip（问论文空态里）→ 打开设置抽屉
+    var openSettings = target.closest('[data-act="open-llm-settings"]');
+    if (openSettings) {
+      openLlmSettings();
       return;
     }
 
@@ -2341,7 +2573,9 @@
       ui.segments, ui.drawer, ui.drawerBody, ui.toast,
       ui.searchForm, ui.searchResults, ui.searchSamples,
       ui.btnSourceArxiv, ui.btnSourceOpenAlex,
-      ui.btnAsk, ui.askComposer, ui.askInput];
+      ui.btnAsk, ui.askComposer, ui.askInput,
+      ui.btnLlmSettings, ui.llmSettings, ui.llmKeyInput,
+      ui.btnLlmSave, ui.btnLlmClear, ui.llmKeyStatus];
     for (var i = 0; i < required.length; i += 1) {
       if (!required[i]) {
         // 页面结构被改坏时不要静默失败
@@ -2363,10 +2597,12 @@
     bindDrawerEvents();
     bindSearchEvents();
     bindAskEvents();
+    bindLlmEvents();
 
     updateCharCount();
     updateTranslateButton();
     updateAskComposer();
+    updateHeroNote();
 
     if (state.isFileProtocol) {
       // 纯静态版：file:// 下仍可用，但跨域请求容易被浏览器拦，先提醒一下

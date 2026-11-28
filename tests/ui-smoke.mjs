@@ -53,6 +53,49 @@ await waitFor(async () => {
 }, 15000, 400);
 ok('本地静态服务就绪', true);
 
+// MyMemory 免费翻译 mock：避免把测试额度用光
+function mockMyMemory(url) {
+  let q = '';
+  try { q = new URL(String(url)).searchParams.get('q') || ''; } catch (e) { /* ignore */ }
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: async function () {
+      return { responseStatus: 200, responseData: { translatedText: '这是免费翻译的测试译文：' + q.slice(0, 24) } };
+    },
+    text: async function () { return ''; },
+  });
+}
+
+// DeepSeek 接口 mock：让页面以为 AI 调用成功
+function mockDeepSeek(options) {
+  let body = {};
+  try { body = JSON.parse(options.body || '{}'); } catch (e) { /* ignore */ }
+  const sys = (body.messages && body.messages[0] && body.messages[0].content) || '';
+  let content;
+  if (sys.indexOf('术语解释助手') !== -1) {
+    content = JSON.stringify({
+      term: 'attention mechanism',
+      zh: '注意力机制',
+      pos: 'n. 机器学习术语',
+      definition: '让模型关注输入不同部分的机制',
+      explain: '这是 AI 返回的测试解释。',
+      inContext: '本文语境：测试。',
+      related: ['self-attention'],
+    });
+  } else {
+    content = '结论：这是 AI 回答的测试内容（mock）。\n\n依据：原文里有 "attention"。';
+  }
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    json: async function () {
+      return { choices: [{ message: { content: content } }] };
+    },
+    text: async function () { return ''; },
+  });
+}
+
 const virtualConsole = new VirtualConsole();
 const pageErrors = [];
 virtualConsole.on('jsdomError', (err) => pageErrors.push(err.message));
@@ -79,7 +122,12 @@ try {
       window.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
       window.cancelAnimationFrame = (id) => clearTimeout(id);
       // 让 lib 里的 window.fetch 走 node 的真实网络
-      window.fetch = (url, options) => fetch(url, options);
+      window.fetch = (url, options) => {
+        const href = String(url);
+        if (href.indexOf('api.deepseek.com') !== -1) return mockDeepSeek(options);
+        if (href.indexOf('api.mymemory.translated.net') !== -1) return mockMyMemory(href);
+        return fetch(url, options);
+      };
       window.AbortController = AbortController;
       window.AbortSignal = AbortSignal;
       window.navigator.clipboard = undefined;
@@ -120,7 +168,7 @@ const translated = await waitFor(() => {
   const cards = doc.querySelectorAll('#segments .seg');
   if (!cards.length) return null;
   const zh = [...doc.querySelectorAll('#segments .seg-zh')].map((n) => n.textContent.trim());
-  if (zh.every((t) => t && /[\u4e00-\u9fff]/.test(t))) return { cards: cards.length, zh };
+  if (zh.every((t) => t && /[\u4e00-\u9fff]/.test(t) && !/翻译失败/.test(t))) return { cards: cards.length, zh };
   return null;
 }, 60000, 500);
 ok('3 段都出了中文译文', !!translated && translated.cards === 3,
@@ -175,7 +223,70 @@ if (askAnswer) {
   ok('回答是原文检索结果', /原文|段落|没有找到/.test(askAnswer));
 }
 
-console.log('\n[6] 搜索（真实 OpenAlex）');
+console.log('\n[6] AI 设置（自备 DeepSeek Key）');
+doc.getElementById('btn-llm-settings').click();
+await sleep(500);
+ok('设置面板打开', doc.getElementById('llm-settings') && doc.getElementById('llm-settings').hidden === false);
+ok('初始状态未设置', /未设置/.test(doc.getElementById('llm-key-status').textContent));
+{
+  const keyInput = doc.getElementById('llm-key-input');
+  keyInput.value = 'bad-key';
+  doc.getElementById('btn-llm-save').click();
+  await sleep(400);
+  ok('非法 Key 被拒', /未设置/.test(doc.getElementById('llm-key-status').textContent));
+  keyInput.value = 'sk-test1234567890abcdef';
+  doc.getElementById('btn-llm-save').click();
+  await sleep(600);
+  ok('保存后状态为已设置', /已设置/.test(doc.getElementById('llm-key-status').textContent),
+    doc.getElementById('llm-key-status').textContent.slice(0, 40));
+  ok('首页小字变成已启用', /已启用/.test(doc.getElementById('btn-llm-settings').textContent));
+}
+
+console.log('\n[7] AI 术语 / AI 问答（DeepSeek mock）');
+{
+  // 关掉设置，重新点术语 chip，应走 AI
+  doc.getElementById('drawer-close').click();
+  await sleep(500);
+  const chips2 = doc.querySelectorAll('#segments .chip');
+  if (chips2.length) {
+    chips2[0].click();
+    const aiTerm = await waitFor(() => {
+      const detail = doc.querySelector('.term-detail');
+      if (detail && /AI 返回的测试解释/.test(detail.textContent)) return detail.textContent;
+      return null;
+    }, 15000, 300);
+    ok('术语解释走了 AI', !!aiTerm, aiTerm ? aiTerm.slice(0, 40) : '超时');
+    if (!aiTerm) {
+      console.log('   [debug] PMLLM:', typeof window.PMLLM, 'hasKey:', window.PMLLM && window.PMLLM.hasKey && window.PMLLM.hasKey());
+      console.log('   [debug] 抽屉文本:', doc.getElementById('drawer-body').textContent.replace(/\s+/g, ' ').slice(0, 160));
+      console.log('   [debug] chip 数量:', doc.querySelectorAll('#segments .chip').length);
+    }
+    doc.getElementById('drawer-close').click();
+    await sleep(500);
+  } else {
+    ok('术语解释走了 AI', false, '没有 chip');
+  }
+
+  doc.getElementById('btn-ask').click();
+  await sleep(500);
+  const askInput2 = doc.getElementById('ask-input');
+  askInput2.value = '核心方法是什么？';
+  askInput2.dispatchEvent(new window.Event('input', { bubbles: true }));
+  doc.getElementById('btn-ask-send').click();
+  const aiAnswer = await waitFor(() => {
+    const msgs = [...doc.querySelectorAll('#drawer-body .msg-assistant .msg-text')];
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const t = msgs[i].textContent.trim();
+      if (/AI 回答的测试内容/.test(t)) return t;
+    }
+    return null;
+  }, 20000, 300);
+  ok('问答走了 AI', !!aiAnswer, aiAnswer ? aiAnswer.slice(0, 40) : '超时');
+  doc.getElementById('drawer-close').click();
+  await sleep(400);
+}
+
+console.log('\n[8] 搜索（真实 OpenAlex）');
 const searchInput = doc.getElementById('search-input');
 searchInput.value = 'attention is all you need';
 searchInput.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -189,7 +300,7 @@ const searchResult = await waitFor(() => {
 }, 40000, 500);
 ok('搜索出结果', !!searchResult, searchResult ? String(searchResult) : '超时');
 
-console.log('\n[7] 收尾');
+console.log('\n[9] 收尾');
 ok('全程没有页面异常', pageErrors.length === 0, pageErrors.slice(0, 2).join(' / '));
 console.log(`\n结果：${passed} 通过，${failed} 失败`);
 

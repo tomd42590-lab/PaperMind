@@ -197,13 +197,29 @@ textarea:focus-visible {
   line-height: 1.6;
 }
 
-/* 纯静态版说明：免费翻译 / 术语来源 / 无需服务器 */
+/* 首页小字：同时是「AI 设置」入口（文案由 JS 按有没有 Key 动态填） */
 .hero-note {
-  margin: 6px 0 0;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-dim);
+  font-family: inherit;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
 }
+
+.hero-note:hover { color: var(--text-soft); }
+
+.hero-note.is-enabled { color: var(--accent-strong); }
+
+.hero-note:active { opacity: 0.7; }
 
 /* 服务未启动提示 */
 .notice {
@@ -1166,6 +1182,32 @@ body[data-lang="zh"] .seg-zh {
   text-align: left;
   white-space: normal;
 }
+
+/* ---------------------------------------------------------------- AI 设置 */
+.llm-settings {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.llm-key-input {
+  width: 100%;
+  margin-bottom: 12px;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 0.03em;
+}
+
+.llm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.llm-actions .btn { flex: 1 1 auto; }
+
+#llm-key-status { margin-top: 14px; }
 
 /* 宽一点的屏幕（平板 / 桌面）也保持同样的单栏阅读节奏 */
 @media (min-width: 600px) {

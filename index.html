@@ -18,7 +18,7 @@
     <header class="hero">
       <h1 class="hero-title">PaperMind</h1>
       <p class="hero-sub">AI 学术研究助手 · 论文翻译 / 术语解释 / 论文问答</p>
-      <p class="hero-note">免费翻译由 MyMemory 提供 · 术语来自维基百科 · 无需服务器</p>
+      <button id="btn-llm-settings" class="hero-note" type="button">免费翻译由 MyMemory 提供 · AI 术语/问答未启用（点此设置 DeepSeek Key）</button>
     </header>
 
     <!-- 用 file:// 直接打开时显示（见页面底部的小脚本） -->
@@ -116,7 +116,7 @@
 
 </div>
 
-<!-- ==================== 底部抽屉（术语解释 / 术语库 / 问论文） ==================== -->
+<!-- ==================== 底部抽屉（术语解释 / 术语库 / 问论文 / AI 设置） ==================== -->
 <div id="drawer" class="drawer" hidden>
   <div id="drawer-backdrop" class="drawer-backdrop"></div>
   <div id="drawer-panel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
@@ -130,6 +130,22 @@
         aria-label="筛选术语" autocomplete="off">
     </div>
     <div id="drawer-body" class="drawer-body"></div>
+
+    <!-- AI 设置：只在 settings 模式显示 -->
+    <div id="llm-settings" class="llm-settings" hidden>
+      <p class="drawer-hint">术语解释和论文问答会用你自己的 DeepSeek Key：
+        Key 只存在这台设备的浏览器里，不会写进页面、也不会上传到别处；
+        请求只发给 api.deepseek.com；按量计费。</p>
+      <label class="field-label" for="llm-key-input">DeepSeek API Key</label>
+      <input id="llm-key-input" class="search llm-key-input" type="password"
+        placeholder="sk-…（DeepSeek API Key）"
+        autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off">
+      <div class="llm-actions">
+        <button id="btn-llm-save" class="btn btn-primary" type="button">保存</button>
+        <button id="btn-llm-clear" class="btn btn-secondary" type="button">清除</button>
+      </div>
+      <p id="llm-key-status" class="status" hidden></p>
+    </div>
 
     <!-- 问论文的输入区：只在问答模式显示 -->
     <div id="ask-composer" class="ask-composer" hidden>
@@ -166,6 +182,7 @@
 <script src="lib/search.js"></script>
 <script src="lib/terms.js"></script>
 <script src="lib/pdf.js"></script>
+<script src="lib/llm.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
