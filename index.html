@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14161a" media="(prefers-color-scheme: dark)">
+<meta name="description" content="PaperMind · 纯静态学术阅读助手：arXiv / OpenAlex 论文搜索、免费逐段翻译、术语解释与原文检索问答。">
+<title>PaperMind</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- ==================== 首页（搜索优先） ==================== -->
+  <section id="view-input" class="view" aria-label="搜索与输入原文">
+    <header class="hero">
+      <h1 class="hero-title">PaperMind</h1>
+      <p class="hero-sub">AI 学术研究助手 · 论文翻译 / 术语解释 / 论文问答</p>
+      <p class="hero-note">免费翻译由 MyMemory 提供 · 术语来自维基百科 · 无需服务器</p>
+    </header>
+
+    <!-- 用 file:// 直接打开时显示（见页面底部的小脚本） -->
+    <div id="env-notice" class="notice" role="status" hidden>
+      <span class="notice-icon" aria-hidden="true">!</span>
+      <div class="notice-body">
+        <strong class="notice-title">当前是 file:// 直接打开</strong>
+        <p class="notice-text">浏览器会限制跨域请求，翻译 / 搜索 / 导入 PDF 可能失败。
+          建议用 http(s) 打开（例如部署到 GitHub Pages），或在本地起一个静态服务器。</p>
+      </div>
+    </div>
+
+    <!-- ---------- 搜索（arXiv / OpenAlex） ---------- -->
+    <form id="search-form" class="search-row" role="search" autocomplete="off">
+      <input id="search-input" class="search-main" type="search"
+        placeholder="搜索 arXiv 论文，或粘贴 ID / 链接" aria-label="搜索文献"
+        autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button id="btn-search" class="btn btn-primary btn-search" type="submit">搜索</button>
+    </form>
+
+    <!-- ---------- 搜索来源切换 ---------- -->
+    <div id="search-sources" class="source-switch" role="group" aria-label="搜索来源">
+      <button id="btn-source-arxiv" class="source-chip is-active" type="button"
+        data-source="arxiv" aria-pressed="true">arXiv</button>
+      <button id="btn-source-openalex" class="source-chip" type="button"
+        data-source="openalex" aria-pressed="false">OpenAlex</button>
+    </div>
+
+    <div id="search-samples" class="sample-chips" aria-label="示例搜索词"></div>
+
+    <p id="search-status" class="status" hidden></p>
+    <div id="search-results" class="results" aria-live="polite"></div>
+
+    <div class="divider" role="separator">
+      <span class="divider-text">或直接粘贴 / 上传 PDF</span>
+    </div>
+
+    <!-- ---------- 手动输入 ---------- -->
+    <label class="field-label" for="paper-text">英文原文</label>
+    <textarea id="paper-text" class="paper-text" rows="8"
+      placeholder="在此粘贴英文论文段落，段落之间空一行……"
+      spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off"></textarea>
+
+    <div class="meta-row">
+      <span id="char-count" class="meta">0 字符</span>
+      <span class="meta meta-dim">单次建议 3,000 字符以内</span>
+    </div>
+
+    <div class="actions">
+      <button id="btn-pdf" class="btn btn-secondary" type="button">上传 PDF</button>
+      <button id="btn-sample" class="btn btn-secondary" type="button">载入示例</button>
+      <button id="btn-translate" class="btn btn-primary" type="button" disabled>开始翻译</button>
+    </div>
+
+    <p id="pdf-status" class="status" hidden></p>
+
+    <!-- 真正的文件选择框，由「上传 PDF」按钮触发 -->
+    <input id="file-pdf" type="file" accept="application/pdf,.pdf" hidden>
+  </section>
+
+  <!-- ==================== 阅读视图 ==================== -->
+  <section id="view-reader" class="view" aria-label="双语阅读" hidden>
+    <header class="reader-top">
+      <div class="bar">
+        <button id="btn-back" class="icon-btn" type="button" aria-label="返回输入">
+          <span class="back-arrow" aria-hidden="true">←</span>
+        </button>
+        <div class="bar-title">
+          <span class="brand">PaperMind</span>
+          <span id="progress-text" class="progress-text" aria-live="polite" aria-label="翻译进度">0 / 0</span>
+        </div>
+        <button id="btn-ask" class="btn btn-ghost" type="button">问论文</button>
+        <button id="btn-terms" class="btn btn-ghost" type="button">术语库</button>
+      </div>
+
+      <div class="toolbar">
+        <button id="btn-lang" class="btn btn-tool" type="button" aria-pressed="true"
+          title="切换 双语 / 仅译文">双语</button>
+        <div class="font-ctl" role="group" aria-label="字号调整">
+          <button id="btn-font-dec" class="font-btn" type="button" aria-label="减小字号">A−</button>
+          <span id="font-size-label" class="font-size-label" aria-hidden="true">17</span>
+          <button id="btn-font-inc" class="font-btn" type="button" aria-label="增大字号">A+</button>
+        </div>
+        <button id="btn-copy" class="btn btn-tool" type="button">复制</button>
+        <button id="btn-export" class="btn btn-tool" type="button">导出</button>
+      </div>
+
+      <div class="progress-track" aria-hidden="true">
+        <div id="progress-fill" class="progress-fill"></div>
+      </div>
+    </header>
+
+    <main id="segments" class="segments"></main>
+  </section>
+
+</div>
+
+<!-- ==================== 底部抽屉（术语解释 / 术语库 / 问论文） ==================== -->
+<div id="drawer" class="drawer" hidden>
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <div id="drawer-panel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="drawer-grip" aria-hidden="true"></div>
+    <div class="drawer-header">
+      <h2 id="drawer-title" class="drawer-title">术语</h2>
+      <button id="drawer-close" class="icon-btn" type="button" aria-label="关闭抽屉">✕</button>
+    </div>
+    <div id="drawer-search-wrap" class="drawer-search-wrap" hidden>
+      <input id="drawer-search" class="search" type="search" placeholder="按关键词筛选术语…"
+        aria-label="筛选术语" autocomplete="off">
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+
+    <!-- 问论文的输入区：只在问答模式显示 -->
+    <div id="ask-composer" class="ask-composer" hidden>
+      <div class="ask-row">
+        <input id="ask-input" class="ask-input" type="text" placeholder="输入英文关键词或问题，如 attention"
+          aria-label="问题" autocomplete="off">
+        <button id="btn-ask-send" class="btn btn-primary ask-send" type="button">发送</button>
+      </div>
+      <div class="ask-tools">
+        <span id="ask-hint" class="ask-hint" aria-live="polite">从原文检索相关段落 · 英文关键词更准</span>
+        <button id="btn-ask-clear" class="btn-clear" type="button">清空</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 全局提示条 -->
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<noscript>
+  <p class="noscript">这个页面需要启用 JavaScript 才能搜索、翻译和问答。</p>
+</noscript>
+
+<script>
+  // 用 file:// 直接打开时先亮出提示（跨域请求多半会被浏览器拦住）。
+  // 这段内联脚本不依赖 app.js 是否加载成功。
+  if (window.location.protocol === 'file:') {
+    var notice = document.getElementById('env-notice');
+    if (notice) { notice.hidden = false; }
+  }
+</script>
+<!-- 纯静态版：先加载 lib/ 下的能力模块（经典脚本，顺序固定），再启动 app.js -->
+<script src="lib/translate.js"></script>
+<script src="lib/search.js"></script>
+<script src="lib/terms.js"></script>
+<script src="lib/pdf.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
